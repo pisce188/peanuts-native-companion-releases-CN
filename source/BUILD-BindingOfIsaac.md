@@ -25,6 +25,7 @@ Title ID `010021C000B6A000`）双屏 companion 的源码，版本 1.0.3（与官
    - `packages/BindingOfIsaac/dualscreen/manifest.json`：楼层名 `floor.name` 的 `text_scale`
      16 → 14；时间行 `时间：` / `time.text` 的 `text_scale` 12 → 10、位置下移 8px，时间值
      的 `x` 从 122 → 207（描边层同步）。地图、道具、房间三页均已修改。
+   - 注意：manifest 是上游生成器的输出；若重新运行生成器，需重新应用以上三处修改。
 4. 包内 `manifest.module.libraries` 为本仓库 1.0.3 中文版实际模块的 SHA-256。
 
 ## 构建
