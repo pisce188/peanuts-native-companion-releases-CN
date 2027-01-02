@@ -4,6 +4,7 @@
 // Game-font atlases for the Wonder companion. Format notes and metric conventions: wonder_font.h.
 
 #include "wonder_font.h"
+#include "wonder_cjk_codepoints.h"
 
 #include <algorithm>
 #include <array>
@@ -43,7 +44,7 @@ namespace {
 
 constexpr std::uint32_t BfotfMagic = 0x7F9A0218;
 constexpr std::uint32_t FirstCodepoint = 0x20;
-constexpr std::uint32_t LastCodepoint = 0x2026; // U+2026 ellipsis; U+2022 bullet sits inside
+constexpr std::uint32_t LastCodepoint = 0x9FFF; // dense run extended for the Chinese companion
 constexpr std::uint32_t DefaultCap = 30;
 constexpr std::uint32_t MinCap = 6, MaxCap = 160;
 constexpr std::uint32_t MaxAtlas = 2048;
@@ -54,6 +55,8 @@ std::uint32_t Be32(const std::uint8_t* p) {
 }
 
 bool Rendered(std::uint32_t cp) {
+    if (std::binary_search(std::begin(kCjkCodepoints), std::end(kCjkCodepoints), cp))
+        return true;
     if (cp >= 0x20 && cp <= 0x7E)
         return true;
     if (cp >= 0xA0 && cp <= 0xFF)
@@ -150,13 +153,17 @@ struct Raster {
 };
 
 std::shared_ptr<const FontAtlas> Build(const WonderAssets::RomfsReader& read, const Spec& spec) {
-    const auto archive_z = read(std::string{FontArchive});
+    auto archive_z = read(std::string{FontArchiveCn});
+    if (!archive_z)
+        archive_z = read(std::string{FontArchive});
     if (!archive_z)
         return nullptr;
     const auto archive = WonderAssets::Zstd(*archive_z);
     if (!archive)
         return nullptr;
     auto member = WonderAssets::SarcMember(*archive, "scft/" + spec.member + ".bfotf");
+    if (!member)
+        member = WonderAssets::SarcMember(*archive, "scft/" + spec.member + ".bfttf");
     // Game 1.0.0 / 1.0.1 ship the same Mario lettering under its older name (renamed in 1.2.x).
     static constexpr std::array<std::pair<std::string_view, std::string_view>, 2> OlderNames{{
         {"Nin-SuperMarioBros.V2.0", "NinNewSuperMarioBrosT53Reg"},

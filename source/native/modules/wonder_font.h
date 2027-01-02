@@ -58,6 +58,7 @@ struct FontAtlas {
 
 /// romfs archive holding the fonts.
 inline constexpr std::string_view FontArchive = "/Font/Font.Nin_NX_NVN.bfarc.zs";
+inline constexpr std::string_view FontArchiveCn = "/Font/Font_CNzh.Nin_NX_NVN.bfarc.zs";
 
 /// .bfotf/.bfttf -> plain OpenType bytes (nullopt when the header does not decode).
 std::optional<std::vector<std::uint8_t>> DecodeBfotf(std::span<const std::uint8_t> file);

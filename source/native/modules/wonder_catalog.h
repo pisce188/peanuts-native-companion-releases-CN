@@ -122,7 +122,7 @@ struct Catalog {
 /// nullopt when the data is missing or malformed (fail closed). `details` also fills the
 /// tool-only maps (world names/titles/internal names, area labels).
 std::optional<Catalog> BuildCatalog(const WonderAssets::RomfsReader& read,
-                                    std::string_view lang = "USen", bool details = false);
+                                    std::string_view lang = "CNzh", bool details = false);
 
 // ---------------------------------------------------------------- routes
 

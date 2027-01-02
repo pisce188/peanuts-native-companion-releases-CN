@@ -1054,7 +1054,7 @@ void Reader::Sample() {
         I64("wonder.status", StatusUnsupported);
         I64("wonder.page", PageSetup);
         I64("wonder.wrong_build", 1);
-        Text("wonder.game_version_line", "Your game is Ver. " + std::string{game_version} + ".");
+        Text("wonder.game_version_line", "你的游戏版本是 " + std::string{game_version} + "。");
         return;
     }
     frame_i64.clear();
@@ -1214,17 +1214,17 @@ void Reader::SampleValues() {
         I64(names[i], flowers && (*flowers >> i & 1) ? 1 : 0);
     }
     const auto area = AreaName();
-    // One line, laid out by the text renderer: "COURSE 005 \u2022 MAIN AREA" / "... SUB-AREA 2".
+    // One line, laid out by the text renderer: "关卡 005 \u2022 主区域" / "... 子区域 2".
     char course_line[64];
-    std::snprintf(course_line, sizeof(course_line), "COURSE %03d", *course);
+    std::snprintf(course_line, sizeof(course_line), "关卡 %03d", *course);
     std::string line{course_line};
     if (area) {
         const auto us = area->rfind('_');
         const std::string part = us == std::string::npos ? *area : area->substr(us + 1);
         if (part == "Main")
-            line += " \u2022 MAIN AREA";
+            line += " \u2022 主区域";
         else if (part.starts_with("Sub") && part.size() > 3)
-            line += " \u2022 SUB-AREA " + std::to_string(std::atoi(part.c_str() + 3));
+            line += " \u2022 子区域 " + std::to_string(std::atoi(part.c_str() + 3));
     }
     Text("wonder.course_line", line);
     run_seeds = RunSeeds();

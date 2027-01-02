@@ -21,6 +21,7 @@ namespace {
 using namespace dsmod_sdk::int_types;
 
 constexpr std::string_view FontArchive = "/Font/Font.Nin_NX_NVN.bfarc.zs";
+constexpr std::string_view FontArchiveCn = "/Font/Font_CNzh.Nin_NX_NVN.bfarc.zs";
 constexpr std::string_view FontMember = "font/PictureFont.bffnt";
 
 // Named by rendering the v1.2.1 sheet (wonder-glyph-tool). U+E006/E008 are unmapped.
@@ -162,7 +163,9 @@ std::shared_ptr<const Sheet> GetSheet(const RomfsReader& read, AstcDecoder astc)
         if (cache)
             return cache;
     }
-    const auto raw = read(std::string{FontArchive});
+    auto raw = read(std::string{FontArchiveCn});
+    if (!raw)
+        raw = read(std::string{FontArchive});
     if (!raw)
         return nullptr;
     const auto sarc = Zstd(*raw);
