@@ -19,6 +19,13 @@
 2. `native/modules/dtd/dtd_module_test.cpp`
    - 新增中文任务文字的合成测试（UTF-8 → Il2CppString → 模块发布的 UTF-8 文本）。
 
+
+## 1.0.2 后续修复（底部导航边框）
+
+`packages/DaveTheDiver/dualscreen/manifest.json`：底部「潜水 / 寿司 / 应用」三个 9-slice 边框
+（`scale_bind: k_x2`）的 `rect` 在 4:3 宽屏布局里没有跟随填充矩形缩放，选中时边框与按钮错位。
+已按每个页面的填充矩形重算（边框 = 填充外扩 9 px，宽高按 2× 缩放折半），`rect_alt`（窄屏）保持原样。
+
 ## 构建
 
 需要 `clang`、`lld`、`llvm-strip`、Python 3，以及 Eden Duo 源码（只用 `src/core/mods/` 下的 ABI 头）。
