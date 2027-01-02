@@ -2967,7 +2967,9 @@ void TestLiveFog() {
     fallback.live_fog.Configure(&api);
     published.texts.clear();
     CacheMapMarkerSources(fallback); PublishMap(fallback, &published.host);
-    assert(!published.texts.contains("map.t0")); // configured but absent => fully fogged
+    // Readback configured but not ready yet (e.g. the fog RT is not being redrawn while the
+    // player stands still): the save/session explored baseline still shows the terrain.
+    assert(published.texts["map.t0"] == MapTileKey(0, MapTilePx));
     assert(published.texts["map.fog_mask"] == "module:mtas:fog:closed");
     assert(!published.texts.contains("map.m0"));
     LiveFog fog;
@@ -3151,7 +3153,12 @@ void TestLiveFogGateAndTiles() {
     // Closing the readback takes every picture away again.
     module.live_fog.Reset();
     Published hidden; CacheMapMarkerSources(module); PublishMap(module, &hidden.host);
-    assert(hidden.texts.at("map.t" + std::to_string(8 * 16 + 5)).empty() && !hidden.texts.contains("map.t0"));
+    assert(!hidden.texts.contains("map.t" + std::to_string(8 * 16 + 5)) && !hidden.texts.contains("map.t0"));
+    // Before the live readback is ready (or after it closes), the save/session explored tiles
+    // still show instead of leaving the map as bare parchment under the markers.
+    mtas::MapTileMask baseline; baseline.set(0); module.map_fog.SetBaseline(baseline);
+    Published fallback; CacheMapMarkerSources(module); PublishMap(module, &fallback.host);
+    assert(fallback.texts.at("map.t0") == MapTileKey(0, MapTilePx));
     std::puts("TestLiveFogGateAndTiles ok (noise gate, record AND, never more than native, tile states, masks, seams, keys, publish)");
 }
 

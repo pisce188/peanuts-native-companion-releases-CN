@@ -1206,7 +1206,11 @@ void PublishMap(const Module& m, const EdenDsmodHostApi* host) {
     host->publish_i64(host->userdata, "map.baseline", m.map_fog.HasBaseline() ? 1 : 0);
     const auto explored = m.map_fog.Explored();
     host->publish_i64(host->userdata, "map.explored", static_cast<std::int64_t>(explored.count()));
-    if (m.live_fog.Configured()) {
+    // The live fog's readback is asynchronous: until it is ready (or when the host has the
+    // API but no readable fog texture) show the save/session explored tiles instead of leaving
+    // the map as bare parchment under the markers.
+    const bool live_fog = m.live_fog.Configured() && m.live_fog.Ready();
+    if (live_fog) {
         // Live fog: a tile overlay is drawn where the gated reveal shows anything, unmasked where
         // it is fully revealed, otherwise under its own mask (map.m<i>). Others get no picture.
         static const std::array<std::string, MapTiles> mask_point = [] {
@@ -1230,7 +1234,7 @@ void PublishMap(const Module& m, const EdenDsmodHostApi* host) {
         }
     }
     for (int i = 0; i < MapTiles; ++i) {
-        if (m.live_fog.Configured() || !explored.test(static_cast<std::size_t>(i)))
+        if (live_fog || !explored.test(static_cast<std::size_t>(i)))
             continue; // not published = not drawn = native fog shows
         host->publish_text(host->userdata, keys.tile_point[i].c_str(), keys.tile[i].c_str());
         host->publish_text(host->userdata, keys.detail_point[i].c_str(), keys.detail[i].c_str());
