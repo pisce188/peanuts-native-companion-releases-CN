@@ -388,10 +388,16 @@ struct RowSet { char* page; KeyTable* tables; size_t ntables; };
 // Dex row pictures: "module:dsts:dg<k>_<row>" -> ui_chara_icon_<id>.
 struct ImgList { char* name; IntList ids; };
 
+// One game-string field that resolved an English reference: member file + file offset. The
+// localized patch has the same text tables at the same offsets, so the Chinese string is found
+// without needing a second set of hashes in the manifest.
+struct RefLoc { u64 member; u32 off; u32 ref; };
+
 struct Text {
     u64* hashes; size_t nrefs;      // the references, in manifest order
     u32* order;                      // ref indexes sorted by hash
     char** ref_text; size_t found;   // resolved (cleaned) game strings
+    RefLoc* loc; size_t nloc, loc_cap;
     char** tpl; char** shown; size_t ntpl;
     PageSlots* pages; size_t npages;
     KeyGroup* groups; size_t ngroups;
@@ -553,21 +559,68 @@ long FindRef(const Text* t, u64 h) {
     return (lo < t->nrefs && t->hashes[t->order[lo]] == h) ? long(lo) : -1;
 }
 
-void Offer(Text* t, const char* s, size_t n, Buf* clean, Buf* tmp) {
+void SetRef(Text* t, u32 r, const char* s, size_t n) {
+    char* text = Dup(s, n);
+    if (!text) return;
+    if (!t->ref_text[r]) ++t->found;
+    else free(t->ref_text[r]);
+    t->ref_text[r] = text;
+}
+
+void AddLoc(Text* t, u64 member, u32 off, u32 ref) {
+    if (t->nloc == t->loc_cap) {
+        size_t cap = t->loc_cap ? t->loc_cap * 2 : 256;
+        RefLoc* grown = (RefLoc*)realloc(t->loc, cap * sizeof(RefLoc));
+        if (!grown) return;
+        t->loc = grown; t->loc_cap = cap;
+    }
+    t->loc[t->nloc++] = {member, off, ref};
+}
+
+int CmpLoc(const void* a, const void* b) {
+    const RefLoc& x = *(const RefLoc*)a;
+    const RefLoc& y = *(const RefLoc*)b;
+    if (x.member != y.member) return x.member < y.member ? -1 : 1;
+    if (x.off != y.off) return x.off < y.off ? -1 : 1;
+    return x.ref < y.ref ? -1 : (x.ref > y.ref ? 1 : 0);
+}
+
+void ApplyLoc(Text* t, u64 member, u32 off, const char* s, size_t n) {
+    size_t lo = 0, hi = t->nloc;
+    while (lo < hi) {
+        size_t mid = (lo + hi) / 2;
+        const RefLoc& l = t->loc[mid];
+        if (l.member < member || (l.member == member && l.off < off)) lo = mid + 1;
+        else hi = mid;
+    }
+    for (size_t k = lo; k < t->nloc && t->loc[k].member == member && t->loc[k].off == off; ++k) {
+        if (!t->ref_text[t->loc[k].ref] || strcmp(t->ref_text[t->loc[k].ref], s) != 0) {
+            SetRef(t, t->loc[k].ref, s, n);
+        }
+    }
+}
+
+void Offer(Text* t, const char* s, size_t n, Buf* clean, Buf* tmp, u64 member, u32 off,
+           bool english) {
     if (!n) return;
     Clean(s, n, clean, tmp);
     if (!clean->n) return;
+    if (!english) {
+        ApplyLoc(t, member, off, clean->p, clean->n);
+        return;
+    }
     u64 h = Hash(clean->p, clean->n);
     long at = FindRef(t, h);
     if (at < 0) return;
     for (size_t k = size_t(at); k < t->nrefs && t->hashes[t->order[k]] == h; ++k) {
         u32 r = t->order[k];
+        AddLoc(t, member, off, r);
         if (!t->ref_text[r]) { t->ref_text[r] = Dup(clean->p, clean->n); if (t->ref_text[r]) ++t->found; }
     }
 }
 
 // The string cells of one EXPA (.mbe) file: its CHNK section.
-void ScanExpa(Text* t, const u8* b, size_t n, Buf* clean, Buf* tmp) {
+void ScanExpa(Text* t, const u8* b, size_t n, Buf* clean, Buf* tmp, u64 member, bool english) {
     if (n < 8 || !(b[0] == 'E' && b[1] == 'X' && b[2] == 'P' && b[3] == 'A')) return;
     u32 nt = Le32(b + 4);
     size_t p = 8;
@@ -588,17 +641,30 @@ void ScanExpa(Text* t, const u8* b, size_t n, Buf* clean, Buf* tmp) {
     u32 cnt = Le32(b + ci + 4);
     size_t q = ci + 8;
     for (u32 k = 0; k < cnt && q + 8 <= n; ++k) {
+        u32 off = Le32(b + q);
         u32 sz = Le32(b + q + 4); q += 8;
         if (q + sz > n) return;
         size_t len = 0;
         while (len < sz && b[q + len]) ++len;
-        Offer(t, (const char*)b + q, len, clean, tmp);
+        Offer(t, (const char*)b + q, len, clean, tmp, member, off, english);
         q += sz;
     }
 }
 
+u64 HashPath(const char* s) {
+    u64 h = 0xcbf29ce484222325ull;
+    for (; *s; ++s) {
+        char c = *s;
+        if (c == '\\') c = '/';
+        if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
+        h = (h ^ u8(c)) * 0x100000001b3ull;
+    }
+    return h;
+}
+
 // Every text table ("text\..." .mbe members) of one MDB1 archive.
-void ScanArchive(Text* t, const EdenDsmodHostApi* host, const char* path, bool text_dir_only) {
+void ScanArchive(Text* t, const EdenDsmodHostApi* host, const char* path, bool text_dir_only,
+                 bool english) {
     u8 hdr[0x20];
     if (ReadAt(host, path, 0, hdr, 0x20) != 0x20) return;
     if (!(hdr[0] == 'M' && hdr[1] == 'D' && hdr[2] == 'B' && hdr[3] == '1')) return;
@@ -618,23 +684,24 @@ void ScanArchive(Text* t, const EdenDsmodHostApi* host, const char* path, bool t
         done += step;
     }
     Buf clean{}, tmp{};
-    for (u32 i = 1; ok && i < fc && i < nc && t->found < t->nrefs; ++i) {
+    for (u32 i = 1; ok && i < fc && i < nc && (!english || t->found < t->nrefs); ++i) {
         u32 did = Le32(tree + size_t(i) * 16 + 4);
         if (did >= dc) continue;
         const char* ext = (const char*)names + size_t(i) * 0x80;
         if (!(ext[0] == 'm' && ext[1] == 'b' && ext[2] == 'e')) continue;
         const char* nm = ext + 4;
         if (text_dir_only && !(StartsWith(nm, "text\\") || StartsWith(nm, "text/"))) continue;
+        const u64 member = HashPath(nm);
         const u8* d = data + size_t(did) * 16;
         u64 off = Le64(d); u32 full = Le32(d + 8), comp = Le32(d + 12);
         if (full == 0 || full > (64u << 20) || comp > (64u << 20)) continue;
         u8* raw = (u8*)malloc(comp ? comp : 1);
         if (!raw) continue;
         if (ReadAt(host, path, data_start + off, raw, comp) == comp) {
-            if (comp == full) ScanExpa(t, raw, full, &clean, &tmp);
+            if (comp == full) ScanExpa(t, raw, full, &clean, &tmp, member, english);
             else {
                 u8* un = (u8*)malloc(full);
-                if (un && Lz4(raw, comp, un, full)) ScanExpa(t, un, full, &clean, &tmp);
+                if (un && Lz4(raw, comp, un, full)) ScanExpa(t, un, full, &clean, &tmp, member, english);
                 free(un);
             }
         }
@@ -655,7 +722,26 @@ void LoadGameText(Text* t, const EdenDsmodHostApi* host) {
         for (const char* pre : kPre) {
             char path[64]; size_t a = StrLen(pre), b = StrLen(nm);
             memcpy(path, pre, a); memcpy(path + a, nm, b + 1);
-            if (ReadAt(host, path, 0, nullptr, 0) > 0x20) { ScanArchive(t, host, path, nm[4] == '0'); break; }
+            if (ReadAt(host, path, 0, nullptr, 0) > 0x20) {
+                ScanArchive(t, host, path, nm[4] == '0', true);
+                break;
+            }
+        }
+    }
+    if (t->nloc > 1) qsort(t->loc, t->nloc, sizeof(RefLoc), CmpLoc);
+    // The Simplified Chinese patch is a separate archive with the same text tables. Its strings
+    // replace the English fallback at the same member/offset, so the manifest keeps only the
+    // English references it already has. Missing rows keep the English text.
+    static const char* const kZhNames[] = {"app_text11.nx64.mvgl", "patch_text11.nx64.mvgl"};
+    for (const char* nm : kZhNames) {
+        if (!t->nloc) break;
+        for (const char* pre : kPre) {
+            char path[64]; size_t a = StrLen(pre), b = StrLen(nm);
+            memcpy(path, pre, a); memcpy(path + a, nm, b + 1);
+            if (ReadAt(host, path, 0, nullptr, 0) > 0x20) {
+                ScanArchive(t, host, path, false, false);
+                break;
+            }
         }
     }
     // Fill the templates. One whose game text was not found stays unpublished (blank).
@@ -756,6 +842,7 @@ void FreeText(Text* t) {
     }
     for (size_t i = 0; i < t->nimgs; ++i) { free(t->imgs[i].name); free(t->imgs[i].ids.v); }
     free(t->rows); free(t->imgs);
+    free(t->loc);
     free(t->hashes); free(t->order); free(t->ref_text); free(t->tpl); free(t->shown); free(t->pages); free(t->groups);
     free(t);
 }
@@ -1024,14 +1111,7 @@ FontState* EnsureFont(Module* m, const EdenDsmodHostApi* host) {
     return f;
 }
 
-// Eden hands us the package's font asset (a small marker file); the font itself comes from the game.
-EdenDsmodBool DecodeFont(void* inst, const uint8_t*, size_t, void* receiver, EdenDsmodFontSink sink) {
-    Module* m = (Module*)inst;
-    FontState* f = EnsureFont(m, m ? m->host : nullptr);
-    if (!f || f->state != 1) return EDEN_DSMOD_FALSE;
-    sink(receiver, f->built.line_height, font::kFirst, f->built.glyph, font::kCount);
-    return EDEN_DSMOD_TRUE;
-}
+// The package ships its own CJK MFNT font, so the host parses the metrics directly.
 
 void* Create(const EdenDsmodHostApi* host, const char* config) {
     if (!host || host->abi_version != EDEN_DSMOD_MODULE_ABI_VERSION || !host->read_romfs) return nullptr;
@@ -1152,9 +1232,6 @@ const EdenDsmodModuleApi kApi = {
 const EdenDsmodModuleExtensions kExt = {EDEN_DSMOD_EXT_VERSION, sizeof(EdenDsmodModuleExtensions),
                                         EDEN_DSMOD_EXT_HASH, Configure, OnAction, LoadImage};
 
-const EdenDsmodFontExtensions kFontExt = {EDEN_DSMOD_FONT_EXT_VERSION, sizeof(EdenDsmodFontExtensions),
-                                          EDEN_DSMOD_FONT_EXT_HASH, DecodeFont};
-
 } // namespace
 
 EXPORT const EdenDsmodModuleApi* eden_dsmod_get_module(uint32_t v, uint64_t h) {
@@ -1163,8 +1240,4 @@ EXPORT const EdenDsmodModuleApi* eden_dsmod_get_module(uint32_t v, uint64_t h) {
 
 EXPORT const EdenDsmodModuleExtensions* eden_dsmod_get_extensions(uint32_t v, uint64_t h) {
     return (v == EDEN_DSMOD_EXT_VERSION && h == EDEN_DSMOD_EXT_HASH) ? &kExt : nullptr;
-}
-
-EXPORT const EdenDsmodFontExtensions* eden_dsmod_get_font_extensions(uint32_t v, uint64_t h) {
-    return (v == EDEN_DSMOD_FONT_EXT_VERSION && h == EDEN_DSMOD_FONT_EXT_HASH) ? &kFontExt : nullptr;
 }

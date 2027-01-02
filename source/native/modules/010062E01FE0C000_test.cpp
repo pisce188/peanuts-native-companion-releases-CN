@@ -217,6 +217,13 @@ int SelfTest() {
         {"text\\field_name", Expa({Keyed("field_name", {{10101, "First Field"}, {10102, "Second Field"}})})},
         {"text\\skill_name", Expa({Keyed("skill_name", {{30311, "Test Strike"}})})},
         {"text\\buff_name", Expa({Keyed("buff_name", {{3, "Poison"}})})}});
+    // The game's Simplified Chinese text archive has the same tables at the same offsets.
+    g_mem["patch_text11.nx64.mvgl"] = Archive({
+        {"text\\item_name", Expa({Keyed("item_name", {{1, "测试胶囊"}, {2, "测试芯片"}, {3, "测试钥匙"}})})},
+        {"text\\item_explanation", Expa({Keyed("item_explanation", {{2, "提升 5 点能力。"}})})},
+        {"text\\field_name", Expa({Keyed("field_name", {{10101, "第一场地"}, {10102, "第二场地"}})})},
+        {"text\\skill_name", Expa({Keyed("skill_name", {{30311, "测试打击"}})})},
+        {"text\\buff_name", Expa({Keyed("buff_name", {{3, "毒"}})})}});
 
     // dex numbers: 7 -> status 42, 9 -> status 53
     const char* config = R"({"dsts_data":{"v":1,"items":[1,2,3],"itempages":{"ic0":[0,1,2]},
@@ -230,44 +237,44 @@ int SelfTest() {
 
     Sample(api, inst, &host, "areas");
     CHECK_EQ(N("dsts.data"), int64_t(11));
-    CHECK_EQ(T("dsts.arc0"), std::string("2 chests   2 wild Digimon"));
-    CHECK_EQ(T("dsts.arc1"), std::string("1 chests   0 wild Digimon"));
-    CHECK_EQ(T("dsts.arw0"), std::string("2 Digimon"));
+    CHECK_EQ(T("dsts.arc0"), std::string("2 个宝箱   2 只野生数码宝贝"));
+    CHECK_EQ(T("dsts.arc1"), std::string("1 个宝箱   0 只野生数码宝贝"));
+    CHECK_EQ(T("dsts.arw0"), std::string("2 只数码宝贝"));
 
     Sample(api, inst, &host, "ar0");
     CHECK_EQ(N("dsts.ac.n"), int64_t(2));
     CHECK_EQ(N("dsts.aci1"), int64_t(2));
-    CHECK_EQ(T("dsts.acn0"), std::string("Test Capsule"));
-    CHECK_EQ(T("dsts.ace1"), std::string("Raises a stat by 5."));
+    CHECK_EQ(T("dsts.acn0"), std::string("测试胶囊"));
+    CHECK_EQ(T("dsts.ace1"), std::string("提升 5 点能力。"));
     CHECK_EQ(N("dsts.aws0"), int64_t(1042));
     CHECK_EQ(N("dsts.awp1"), int64_t(100009));
 
     g_flags["@flag:its"] = 0;
     Sample(api, inst, &host, "it");
-    CHECK_EQ(T("dsts.it.price"), std::string("Buy 300 yen  /  Sell 60 yen"));
-    CHECK_EQ(T("dsts.it.eff"), std::string("Restores 1,500 HP to all allies."));
-    CHECK_EQ(T("dsts.it.shop"), std::string("Sold in shops"));
-    CHECK_EQ(T("dsts.it.chn"), std::string("In chests (2 areas):"));
-    CHECK_EQ(T("dsts.it.ch1"), std::string("Second Field"));
+    CHECK_EQ(T("dsts.it.price"), std::string("购买 300 日元  /  出售 60 日元"));
+    CHECK_EQ(T("dsts.it.eff"), std::string("恢复 1,500 HP，目标：全体队友。"));
+    CHECK_EQ(T("dsts.it.shop"), std::string("商店有售"));
+    CHECK_EQ(T("dsts.it.chn"), std::string("宝箱（2 个区域）："));
+    CHECK_EQ(T("dsts.it.ch1"), std::string("第二场地"));
     g_flags["@flag:its"] = 1;
     Sample(api, inst, &host, "it");
-    CHECK_EQ(T("dsts.it.price"), std::string("Buy 1,200 yen  (can't be sold)"));
-    CHECK_EQ(T("dsts.it.chn"), std::string("In chests (1 area):"));   // the challenge room is left out
+    CHECK_EQ(T("dsts.it.price"), std::string("购买 1,200 日元（无法出售）"));
+    CHECK_EQ(T("dsts.it.chn"), std::string("宝箱（1 个区域）："));   // the challenge room is left out
     g_flags["@flag:its"] = 2;
     Sample(api, inst, &host, "it");
-    CHECK_EQ(T("dsts.it.price"), std::string("No shop price"));
-    CHECK_EQ(T("dsts.it.eff"), std::string("No description in the game's own text."));
+    CHECK_EQ(T("dsts.it.price"), std::string("无商店售价"));
+    CHECK_EQ(T("dsts.it.eff"), std::string("游戏原文中没有说明。"));
     CHECK_EQ(T("dsts.it.none").empty(), false);
 
     g_flags["@flag:dxh"] = 1009;
     Sample(api, inst, &host, "dx");
-    CHECK_EQ(T("dsts.dx.wild"), std::string("First Field"));
+    CHECK_EQ(T("dsts.dx.wild"), std::string("第一场地"));
     g_flags["@flag:dxh"] = -1007;
     Sample(api, inst, &host, "dx");
-    CHECK_EQ(T("dsts.dx.wild"), std::string("First Field"));
+    CHECK_EQ(T("dsts.dx.wild"), std::string("第一场地"));
 
     Sample(api, inst, &host, "qs5");
-    CHECK_EQ(T("dsts.rw0"), std::string("1,000 yen, 40 AP, Test Chip, Test Strike, Test Capsule x3"));
+    CHECK_EQ(T("dsts.rw0"), std::string("1,000 日元，40 AP，测试芯片，测试打击，测试胶囊 ×3"));
     CHECK_EQ(N("dsts.rwok0"), int64_t(1));
     Sample(api, inst, &host, "qs6");
     CHECK_EQ(N("dsts.rwok0"), int64_t(0));

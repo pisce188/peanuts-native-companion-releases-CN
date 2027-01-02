@@ -249,15 +249,15 @@ void FmtThousands(Buf* o, int64_t v) {
 
 char* BufTake(Buf* b) { if (!b->p) b->Ch(0); char* p = b->p; b->p = nullptr; b->n = b->cap = 0; return p; }
 
-// "Buy 300 yen  /  Sell 60 yen" (== build_dsts_package.item_price)
+// "购买 300 日元  /  出售 60 日元" (== build_dsts_package.item_price)
 char* PriceText(const GameData* d, int64_t id) {
     const KV* b = d->buy.Get(id); const KV* s = d->sell.Get(id);
     int64_t buy = b && b->v > 0 ? b->v : 0, sell = s && s->v > 0 ? s->v : 0;
     Buf o{};
-    if (buy && sell) { o.Put("Buy ", 4); FmtThousands(&o, buy); o.Put(" yen  /  Sell ", 14); FmtThousands(&o, sell); o.Put(" yen", 4); }
-    else if (buy) { o.Put("Buy ", 4); FmtThousands(&o, buy); o.Put(" yen  (can't be sold)", 21); }
-    else if (sell) { o.Put("Sells for ", 10); FmtThousands(&o, sell); o.Put(" yen", 4); }
-    else o.Put("No shop price", 13);
+    if (buy && sell) { o.Put("购买 ", 7); FmtThousands(&o, buy); o.Put(" 日元  /  出售 ", 19); FmtThousands(&o, sell); o.Put(" 日元", 7); }
+    else if (buy) { o.Put("购买 ", 7); FmtThousands(&o, buy); o.Put(" 日元（无法出售）", 25); }
+    else if (sell) { o.Put("出售价 ", 10); FmtThousands(&o, sell); o.Put(" 日元", 7); }
+    else o.Put("无商店售价", 15);
     return BufTake(&o);
 }
 
@@ -269,28 +269,28 @@ char* SkillEffect(const GameData* d, int64_t id) {
     if (!row) return nullptr;
     const int32_t* q = d->skill[row->v];
     int32_t kind = q[0], mode = q[1], amount = q[2], stat = q[3], target = q[4], status = q[5];
-    const char* who = target == 6 ? "all allies" : "one ally";
-    const char* what = stat == 1 ? "HP" : stat == 2 ? "SP" : stat == 3 ? "HP and SP" : nullptr;
+    const char* who = target == 6 ? "全体队友" : "一名队友";
+    const char* what = stat == 1 ? "HP" : stat == 2 ? "SP" : stat == 3 ? "HP 和 SP" : nullptr;
     Buf o{};
     if ((kind == 31011 || kind == 31013) && what && amount > 0 && (mode == 9 || mode == 10)) {
-        o.Put("Restores ", 9); FmtThousands(&o, amount);
-        if (mode == 10) o.Put("% of ", 5); else o.Ch(' ');
-        o.Put(what, StrLen(what)); o.Put(" to ", 4); o.Put(who, StrLen(who)); o.Ch('.');
+        o.Put("恢复 ", 7); FmtThousands(&o, amount);
+        if (mode == 10) o.Put("% 的 ", 6); else o.Ch(' ');
+        o.Put(what, StrLen(what)); o.Put("，目标：", 12); o.Put(who, StrLen(who)); o.Put("。", 3);
     } else if (kind == 31031 && amount > 0) {
-        o.Put(target == 6 ? "Revives KO'd allies with " : "Revives one KO'd ally with ", target == 6 ? 25 : 27);
-        FmtThousands(&o, amount); o.Put("% HP.", 5);
+        o.Put(target == 6 ? "复活全体倒下的队友，恢复 " : "复活一名倒下的队友，恢复 ", 37);
+        FmtThousands(&o, amount); o.Put("% HP。", 7);
     } else if ((kind == 31041 || kind == 31042) && status >= 1000) {
         int64_t b = status / 1000 - 100;
         const char* a = d->buff_name.Get(b);
         const char* c = kind == 31041 ? d->buff_name.Get(b + 5) : nullptr;
         if (!a) return nullptr;
-        o.Put("Cures ", 6); o.Put(a, StrLen(a));
-        if (c) { o.Put(" and ", 5); o.Put(c, StrLen(c)); }
-        o.Put(" on ", 4); o.Put(who, StrLen(who)); o.Ch('.');
+        o.Put("治疗 ", 7); o.Put(a, StrLen(a));
+        if (c) { o.Put(" 和 ", 5); o.Put(c, StrLen(c)); }
+        o.Put("，目标：", 12); o.Put(who, StrLen(who)); o.Put("。", 3);
     } else if (kind == 31051) {
-        o.Put("Removes stat drops from ", 24); o.Put(who, StrLen(who)); o.Ch('.');
+        o.Put("解除能力下降，目标：", 30); o.Put(who, StrLen(who)); o.Put("。", 3);
     } else if (kind == 31061) {
-        o.Put("Removes status problems, Injury and Disease from ", 49); o.Put(who, StrLen(who)); o.Ch('.');
+        o.Put("解除异常状态、受伤和疾病，目标：", 48); o.Put(who, StrLen(who)); o.Put("。", 3);
     } else {
         return nullptr;
     }
@@ -302,8 +302,8 @@ char* EffectText(const GameData* d, int64_t id) {
     const char* e = d->item_expl.Get(id);
     if (e && *e) return Dup(e, StrLen(e));
     if (char* sk = SkillEffect(d, id)) return sk;
-    static const char* const kStat[][2] = {{"HP", "max HP"}, {"SP", "max SP"}, {"ATK", "ATK"}, {"DEF", "DEF"},
-        {"INT", "INT"}, {"SPI", "SPI"}, {"SPD", "SPD"}, {"ACU", "accuracy"}, {"EVA", "evasion"}, {"CRT", "critical rate"}};
+    static const char* const kStat[][2] = {{"HP", "最大 HP"}, {"SP", "最大 SP"}, {"ATK", "攻击力"}, {"DEF", "防御力"},
+        {"INT", "智力"}, {"SPI", "精神"}, {"SPD", "速度"}, {"ACU", "命中"}, {"EVA", "闪避"}, {"CRT", "暴击"}};
     const char* nm = d->item_name.Get(id);
     if (nm) {   // "<STAT> Attachment I", "... II", "... III"
         size_t a = 0; while (nm[a] >= 'A' && nm[a] <= 'Z') ++a;
@@ -313,15 +313,15 @@ char* EffectText(const GameData* d, int64_t id) {
             if (!*r) {
                 for (auto& st : kStat) {
                     if (StrLen(st[0]) == a && memcmp(st[0], nm, a) == 0) {
-                        Buf o{}; o.Put("Equipment that raises ", 22); o.Put(st[1], StrLen(st[1]));
-                        o.Put(". Higher numbers are stronger.", 30);
+                        Buf o{}; o.Put("装备后提升 ", 16); o.Put(st[1], StrLen(st[1]));
+                        o.Put("。数值越高效果越强。", 30);
                         return BufTake(&o);
                     }
                 }
             }
         }
     }
-    const char kNone[] = "No description in the game's own text.";
+    const char kNone[] = "游戏原文中没有说明。";
     return Dup(kNone, sizeof(kNone) - 1);
 }
 
@@ -509,6 +509,22 @@ GameData* LoadGameData(const EdenDsmodHostApi* host, const char* cfg) {
             if (ReadAt(host, path, 0, nullptr, 0) > 0x20) { LoadMembers(host, path, w, nw); break; }
         }
     }
+    // Prefer the game's Simplified Chinese text tables for the five names/descriptions the guide
+    // shows. The patch archive has the same sheet/table names; tables it does not carry fall back
+    // to the English text already loaded above.
+    Want zh[5]{};
+    for (int k = 0; k < 5; ++k) { zh[k].name = texts[k]; zh[k].text = true; }
+    static const char* const kZhArch[] = {"patch_text11.nx64.mvgl", "app_text11.nx64.mvgl"};
+    for (const char* nm : kZhArch) {
+        bool all = true;
+        for (size_t k = 0; k < 5; ++k) if (!zh[k].got) { all = false; break; }
+        if (all) break;
+        for (const char* pre : kPre) {
+            char path[64]; size_t a = StrLen(pre), b = StrLen(nm);
+            memcpy(path, pre, a); memcpy(path + a, nm, b + 1);
+            if (ReadAt(host, path, 0, nullptr, 0) > 0x20) { LoadMembers(host, path, zh, 5); break; }
+        }
+    }
     int got = 0;
     for (size_t k = 0; k < kFixed; ++k) got += w[k].got;
     d->status = got ? got : -1;
@@ -555,10 +571,12 @@ GameData* LoadGameData(const EdenDsmodHostApi* host, const char* cfg) {
         }
         d->quest_row.Sort();
     }
+    SMap* text_maps[] = {&d->item_name, &d->item_expl, &d->field_name, &d->skill_name, &d->buff_name};
     for (int k = 0; k < 5; ++k) {
-        if (!w[6 + k].got) continue;
-        SMap* m[] = {&d->item_name, &d->item_expl, &d->field_name, &d->skill_name, &d->buff_name};
-        LoadKeyed(w[6 + k].e, m[k]);
+        // Chinese rows first: a row the patch table does not carry falls back to the English row
+        // with the same key (SMap's stable sort keeps the first duplicate key).
+        if (zh[k].got) LoadKeyed(zh[k].e, text_maps[k]);
+        if (w[6 + k].got) LoadKeyed(w[6 + k].e, text_maps[k]);
     }
     // status -> dex number (lowest dex number first)
     for (size_t g = 0; g < d->g2s.n; ++g) if (d->g2s.v[g] >= 0) d->s2g.Add(d->g2s.v[g], int64_t(g));
@@ -606,6 +624,7 @@ GameData* LoadGameData(const EdenDsmodHostApi* host, const char* cfg) {
     }
     enemy.Free(); group_at.Free();
     for (size_t k = 0; k < nw; ++k) ExpaFree(&w[k].e);
+    for (int k = 0; k < 5; ++k) ExpaFree(&zh[k].e);
     free(w); free(fnames);
 
     // Fixed texts, worked out once.
@@ -621,11 +640,11 @@ GameData* LoadGameData(const EdenDsmodHostApi* host, const char* cfg) {
     d->area_nwild = (char**)calloc(d->nareas + 1, sizeof(char*));
     for (size_t i = 0; d->area_counts && d->area_nch && d->area_nwild && i < d->nareas; ++i) {
         const AreaDef& ad = d->areas[i];
-        Buf o{}; FmtThousands(&o, int64_t(ad.chests.n)); o.Put(" chests   ", 10); FmtThousands(&o, int64_t(ad.wild.n));
-        o.Put(" wild Digimon", 13);
+        Buf o{}; FmtThousands(&o, int64_t(ad.chests.n)); o.Put(" 个宝箱   ", 13); FmtThousands(&o, int64_t(ad.wild.n));
+        o.Put(" 只野生数码宝贝", 22);
         d->area_counts[i] = BufTake(&o);
-        Buf c{}; FmtThousands(&c, int64_t(ad.chests.n)); c.Put(" chests", 7); d->area_nch[i] = BufTake(&c);
-        Buf m{}; FmtThousands(&m, int64_t(ad.wild.n)); m.Put(" Digimon", 8); d->area_nwild[i] = BufTake(&m);
+        Buf c{}; FmtThousands(&c, int64_t(ad.chests.n)); c.Put(" 个宝箱", 10); d->area_nch[i] = BufTake(&c);
+        Buf m{}; FmtThousands(&m, int64_t(ad.wild.n)); m.Put(" 只数码宝贝", 16); d->area_nwild[i] = BufTake(&m);
     }
     return d;
 }
@@ -693,7 +712,7 @@ size_t ItemChests(const GameData* d, int64_t id, const char** out, size_t cap) {
     return n;
 }
 
-// "Shinjuku, Gear Forest: ..." (== build_dsts_package.found_text, limit 240)
+// "新宿、齿轮森林…" (== build_dsts_package.found_text, limit 240)
 char* FoundText(const GameData* d, int64_t num) {
     const char* names[256]; size_t n = 0;
     for (size_t i = 0; i < d->nareas && n < 256; ++i)
@@ -707,23 +726,23 @@ char* FoundText(const GameData* d, int64_t num) {
         size_t cand = o.n + (o.n || k ? 2 : 0) + StrLen(names[k]);
         if (k == 0) cand = StrLen(names[k]);
         if (cand > 240 - 16) {
-            o.Put(", and ", 6); FmtThousands(&o, int64_t(n - k)); o.Put(" more (see Area guide)", 22);
+            o.Put("，另有 ", 10); FmtThousands(&o, int64_t(n - k)); o.Put(" 处（见区域指南）", 25);
             return BufTake(&o);
         }
-        if (k) o.Put(", ", 2);
+        if (k) o.Put("、", 3);
         o.Put(names[k], StrLen(names[k]));
     }
     return BufTake(&o);
 }
 
-// "1,000 yen, 40 AP, ATK Attachment I, Heavy Strike I, Friendship S x3"
+// "1,000 日元，40 AP，ATK Attachment I，Heavy Strike I，Friendship S ×3"
 char* RewardText(const GameData* d, int64_t qid) {
     const KV* r = d->quest_row.Get(qid);
     if (!r) return nullptr;
     const int32_t* q = d->quest[r->v];
     Buf o{};
-    auto sep = [&]() { if (o.n) o.Put(", ", 2); };
-    if (q[0] > 0) { sep(); FmtThousands(&o, q[0]); o.Put(" yen", 4); }
+    auto sep = [&]() { if (o.n) o.Put("，", 3); };
+    if (q[0] > 0) { sep(); FmtThousands(&o, q[0]); o.Put(" 日元", 7); }
     if (q[1] > 0) { sep(); FmtThousands(&o, q[1]); o.Put(" AP", 3); }
     for (int k = 0; k < 3; ++k) {
         int32_t id = q[2 + 2 * k], cnt = q[3 + 2 * k];
@@ -732,7 +751,7 @@ char* RewardText(const GameData* d, int64_t qid) {
         if (!nm) nm = d->skill_name.Get(id);
         if (!nm) continue;
         sep(); o.Put(nm, StrLen(nm));
-        if (cnt > 1) { o.Put(" x", 2); FmtThousands(&o, cnt); }
+        if (cnt > 1) { o.Put(" ×", 3); FmtThousands(&o, cnt); }
     }
     if (!o.n) return nullptr;
     return BufTake(&o);
@@ -767,18 +786,21 @@ void PublishGameData(GameData* d, const Text* text, const EdenDsmodHostApi* host
             size_t nw = ad.wild.n < size_t(kWildSlots) ? ad.wild.n : size_t(kWildSlots);
             PubInt(d, host, "dsts.ac.n", -1, nullptr, int64_t(ad.chests.n));
             PubInt(d, host, "dsts.aw.n", -1, nullptr, int64_t(ad.wild.n));
-            Buf c{}; c.Put("CHESTS (", 8); FmtThousands(&c, int64_t(ad.chests.n)); c.Ch(')');
+            Buf c{}; c.Put("宝箱（", 9); FmtThousands(&c, int64_t(ad.chests.n)); c.Put("）", 3);
             PubText(d, host, "dsts.ac.tab", -1, nullptr, c.p); free(c.p);
-            Buf m{}; m.Put("DIGIMON (", 9); FmtThousands(&m, int64_t(ad.wild.n)); m.Ch(')');
+            Buf m{}; m.Put("数码宝贝（", 15); FmtThousands(&m, int64_t(ad.wild.n)); m.Put("）", 3);
             PubText(d, host, "dsts.aw.tab", -1, nullptr, m.p); free(m.p);
             for (size_t k = 0; k < nc; ++k) {
                 int64_t id = ad.chests.v[k];
                 PubInt(d, host, "dsts.ac", int64_t(k), nullptr, 1);
                 PubInt(d, host, "dsts.aci", int64_t(k), nullptr, id);
                 const char* nm = d->item_name.Get(id);
-                PubText(d, host, "dsts.acn", int64_t(k), nullptr, nm ? nm : d->skill_name.Get(id));
+                if (!nm) nm = d->skill_name.Get(id);
+                PubText(d, host, "dsts.acn", int64_t(k), nullptr, nm ? nm : "");
+                const char* eff = "";
                 for (size_t g = 0; g < d->items.n; ++g)
-                    if (d->items.v[g] == id) { PubText(d, host, "dsts.ace", int64_t(k), nullptr, d->item_eff[g]); break; }
+                    if (d->items.v[g] == id) { eff = d->item_eff[g] ? d->item_eff[g] : ""; break; }
+                PubText(d, host, "dsts.ace", int64_t(k), nullptr, eff);
             }
             for (size_t k = 0; k < nw; ++k) {
                 int64_t num = ad.wild.v[k];
@@ -787,8 +809,10 @@ void PublishGameData(GameData* d, const Text* text, const EdenDsmodHostApi* host
                 PubInt(d, host, "dsts.aws", int64_t(k), nullptr, st >= 0 ? 1000 + st : 0);
                 PubInt(d, host, "dsts.awp", int64_t(k), nullptr, (100 + a) * 1000 + num);
                 int64_t tpl = size_t(num) < d->dex_name.n ? d->dex_name.v[num] : -1;
+                const char* wname = "";
                 if (text && tpl >= 0 && size_t(tpl) < text->ntpl && text->shown)
-                    PubText(d, host, "dsts.awn", int64_t(k), nullptr, text->shown[tpl]);
+                    wname = text->shown[tpl] ? text->shown[tpl] : "";
+                PubText(d, host, "dsts.awn", int64_t(k), nullptr, wname);
             }
         }
     }
@@ -803,22 +827,33 @@ void PublishGameData(GameData* d, const Text* text, const EdenDsmodHostApi* host
             bool shop = d->shop.Get(id) != nullptr;
             const char* ch[kChestRows];
             size_t n = ItemChests(d, id, ch, kChestRows);
-            if (shop) PubText(d, host, "dsts.it.shop", -1, nullptr, "Sold in shops");
+            PubText(d, host, "dsts.it.shop", -1, nullptr, shop ? "商店有售" : "");
             if (n) {
-                Buf o{}; o.Put("In chests (", 11); FmtThousands(&o, int64_t(n)); o.Put(n == 1 ? " area):" : " areas):", n == 1 ? 7 : 8);
+                Buf o{}; o.Put("宝箱（", 9); FmtThousands(&o, int64_t(n)); o.Put(" 个区域）：", 16);
                 PubText(d, host, "dsts.it.chn", -1, nullptr, o.p); free(o.p);
+            } else {
+                PubText(d, host, "dsts.it.chn", -1, nullptr, "");
             }
-            for (size_t r = 0; r < n && r < size_t(kChestRows); ++r) {
-                PubInt(d, host, "dsts.it.r", int64_t(r), nullptr, 1);
-                PubText(d, host, "dsts.it.ch", int64_t(r), nullptr, ch[r]);
+            for (size_t r = 0; r < size_t(kChestRows); ++r) {
+                if (r < n) {
+                    PubInt(d, host, "dsts.it.r", int64_t(r), nullptr, 1);
+                    PubText(d, host, "dsts.it.ch", int64_t(r), nullptr, ch[r]);
+                } else {
+                    PubText(d, host, "dsts.it.ch", int64_t(r), nullptr, "");
+                }
             }
             if (n > size_t(kChestRows)) {
-                Buf o{}; o.Put("and ", 4); FmtThousands(&o, int64_t(n - kChestRows)); o.Put(" more", 5);
+                Buf o{}; o.Put("另有 ", 7); FmtThousands(&o, int64_t(n - kChestRows)); o.Put(" 个", 4);
                 PubText(d, host, "dsts.it.more", -1, nullptr, o.p); free(o.p);
+            } else {
+                PubText(d, host, "dsts.it.more", -1, nullptr, "");
             }
-            if (!shop && !n)
+            if (!shop && !n) {
                 PubText(d, host, "dsts.it.none", -1, nullptr,
-                        "Not sold in shops or found in chests. It comes from quests, battles or crafting.");
+                        "商店不出售，宝箱中也没有。它来自任务、战斗或制作。");
+            } else {
+                PubText(d, host, "dsts.it.none", -1, nullptr, "");
+            }
         }
     }
 
@@ -836,8 +871,13 @@ void PublishGameData(GameData* d, const Text* text, const EdenDsmodHostApi* host
         v %= 1000;
         if (v > 0) {
             char* f = FoundText(d, v);
-            if (f) { PubText(d, host, "dsts.dx.wild", -1, nullptr, f); free(f); }
-            else PubText(d, host, "dsts.dx.nowild", -1, nullptr, "Not found wild in the game data");
+            if (f) {
+                PubText(d, host, "dsts.dx.wild", -1, nullptr, f); free(f);
+                PubText(d, host, "dsts.dx.nowild", -1, nullptr, "");
+            } else {
+                PubText(d, host, "dsts.dx.wild", -1, nullptr, "");
+                PubText(d, host, "dsts.dx.nowild", -1, nullptr, "游戏数据中没有野生分布");
+            }
         }
     }
 
