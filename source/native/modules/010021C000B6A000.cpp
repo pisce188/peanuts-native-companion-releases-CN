@@ -59,7 +59,7 @@ struct Module {
             // the reader receives the immutable result only after successful completion.
             while (!text_stop.load(std::memory_order_relaxed)) {
                 try {
-                    if (text->Load(&host, isaac_romfs::Lang::En, &text_stop)) {
+                    if (text->Load(&host, isaac_romfs::Lang::Zh, &text_stop)) {
                         text_ready.store(true, std::memory_order_release);
                         return;
                     }
