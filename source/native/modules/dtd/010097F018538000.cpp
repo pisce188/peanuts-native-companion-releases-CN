@@ -150,6 +150,84 @@ struct Guest {
         for (int i = 0; i < n; ++i) o[i] = w[i] < 0x80 ? static_cast<char>(w[i]) : '?';
         o[n] = 0; return true;
     }
+    // Il2CppString -> UTF-8 (surrogate pairs combined, invalid units -> '?'); truncated on a
+    // code point boundary so Chinese game text stays valid.
+    bool str_utf8(uint64_t s, char* o, int cap) const {
+        o[0] = 0; if (!s || cap <= 1) return false;
+        int32_t len = s32(s + 0x10); if (len < 0 || len > 512) return false;
+        uint16_t w[256]; if (len > 256) len = 256;
+        if (len && !read(s + 0x14, w, static_cast<size_t>(len) * 2)) return false;
+        int n = 0;
+        for (int i = 0; i < len; ++i) {
+            uint32_t c = w[i];
+            if (c >= 0xD800 && c <= 0xDBFF && i + 1 < len && w[i + 1] >= 0xDC00 && w[i + 1] <= 0xDFFF) {
+                c = 0x10000 + ((c - 0xD800) << 10) + (w[++i] - 0xDC00);
+            } else if (c >= 0xD800 && c <= 0xDFFF) {
+                c = '?';
+            }
+            if (n + 5 >= cap) break;
+            if (c < 0x80) o[n++] = static_cast<char>(c);
+            else if (c < 0x800) { o[n++] = static_cast<char>(0xC0 | (c >> 6)); o[n++] = static_cast<char>(0x80 | (c & 0x3F)); }
+            else if (c < 0x10000) { o[n++] = static_cast<char>(0xE0 | (c >> 12)); o[n++] = static_cast<char>(0x80 | ((c >> 6) & 0x3F)); o[n++] = static_cast<char>(0x80 | (c & 0x3F)); }
+            else { o[n++] = static_cast<char>(0xF0 | (c >> 18)); o[n++] = static_cast<char>(0x80 | ((c >> 12) & 0x3F)); o[n++] = static_cast<char>(0x80 | ((c >> 6) & 0x3F)); o[n++] = static_cast<char>(0x80 | (c & 0x3F)); }
+        }
+        o[n] = 0; return true;
+    }
+    // Does this UTF-8 string contain Han characters, and any kana?  `simp` scores common
+    // Simplified-only characters so a Simplified field wins over a Traditional one.
+    static void classify(const char* t, bool& han, bool& kana, int& simp) {
+        han = kana = false; simp = 0;
+        for (const unsigned char* p = reinterpret_cast<const unsigned char*>(t); *p;) {
+            uint32_t c = 0;
+            if (*p < 0x80) { c = *p++; }
+            else if ((*p & 0xE0) == 0xC0 && p[1]) { c = ((*p & 0x1F) << 6) | (p[1] & 0x3F); p += 2; }
+            else if ((*p & 0xF0) == 0xE0 && p[1] && p[2]) { c = ((*p & 0x0F) << 12) | ((p[1] & 0x3F) << 6) | (p[2] & 0x3F); p += 3; }
+            else if ((*p & 0xF8) == 0xF0 && p[1] && p[2] && p[3]) { c = ((*p & 7) << 18) | ((p[1] & 0x3F) << 12) | ((p[2] & 0x3F) << 6) | (p[3] & 0x3F); p += 4; }
+            else { ++p; continue; }
+            if ((c >= 0x4E00 && c <= 0x9FFF) || (c >= 0x3400 && c <= 0x4DBF)) han = true;
+            if ((c >= 0x3040 && c <= 0x30FF)) kana = true;
+            switch (c) {
+            case 0x8FD9: case 0x8BF4: case 0x4E3A: case 0x4E2A: case 0x4EEC: case 0x6765:
+            case 0x65F6: case 0x56FD: case 0x5B66: case 0x4F1A: case 0x5BF9: case 0x53D1:
+            case 0x540E: case 0x91CC: case 0x4E1C: case 0x9C7C: case 0x8D27: case 0x7ECF:
+            case 0x83B7: case 0x5F00: case 0x5173: case 0x95F4: case 0x4E70: case 0x5356:
+            case 0x8FD8: case 0x8BA9: case 0x89C1: case 0x73B0: case 0x5B9E: case 0x4E50:
+                ++simp; break;
+            default: break;
+            }
+        }
+    }
+    // A *TextData object holds the same line in every language as String fields; find a
+    // Han-only (no kana) field, preferring one with common Simplified characters.  Falls back
+    // to the field at `fallback_off` (0x18 = English) when no localized field is present.
+    bool localized_text(uint64_t obj, uint64_t fallback_off, char* o, int cap) const {
+        o[0] = 0; if (!obj) return false;
+        int best_off = -1, best_simp = -1;
+        char best[192] = {};
+        for (uint64_t off = 0x18; off <= 0x180; off += 8) {
+            const uint64_t sp = ptr(obj + off);
+            if (!sp || sp == ptr(obj + fallback_off)) { /* still allowed: English may have Han? no */ }
+            if (!sp) continue;
+            char c[32];
+            if (!cls(sp, c, sizeof c) || !eq(c, "String")) continue;
+            char tmp[192];
+            if (!str_utf8(sp, tmp, sizeof tmp) || !tmp[0]) continue;
+            bool han = false, kana = false; int simp = 0;
+            classify(tmp, han, kana, simp);
+            if (!han || kana) continue;
+            if (simp > best_simp) {
+                best_simp = simp; best_off = static_cast<int>(off);
+                int i = 0; for (; tmp[i] && i < 191; ++i) best[i] = tmp[i];
+                best[i] = 0;
+            }
+        }
+        if (best_off >= 0) {
+            int i = 0; for (; best[i] && i < cap - 1; ++i) o[i] = best[i];
+            o[i] = 0;
+            return true;
+        }
+        return str_utf8(ptr(obj + fallback_off), o, cap);
+    }
 };
 
 struct Item {
@@ -163,7 +241,7 @@ struct Item {
     float weight;
     char text_id[64];
     char icon[64];
-    char name[48];                // display name (English), or the text key until it is resolved
+    char name[96];                // display name (localized), or the text key until it is resolved
 };
 
 struct Row {                      // one catch: which group, and when it was caught
@@ -177,7 +255,7 @@ struct Ingredient {               // one stack in the sushi bar's ingredient sto
     int32_t id, count, level, parent;
     bool has_info;
     int32_t rank;
-    char name[48];
+    char name[96];
     char icon[64];                // picture name (Ingredients.ContentsThumbnail, else the item's ItemUIIcon)
 };
 constexpr int kMaxIngredients = 200;   // the grid scrolls, so every stack fits (empty ones too)
@@ -191,10 +269,10 @@ int32_t g_alt_want[16]; int g_nwant;
 constexpr int kMaxRecipes = 120, kMaxNeeds = 4;   // the recipe list scrolls
 struct Recipe {                   // an unlocked recipe and what it needs (DataManager.RecipeDataDic)
     int32_t id;
-    char name[48];
+    char name[96];
     int nneed;
     int32_t need_id[kMaxNeeds], need_qty[kMaxNeeds], have[kMaxNeeds];
-    char need_name[kMaxNeeds][48];
+    char need_name[kMaxNeeds][96];
     char icon[64];                // RecipeEntity.Icon (+0x28): the dish picture, e.g. "Sushi_Alaska_Pollock"
     char need_icon[kMaxNeeds][64];
     int32_t need_item[kMaxNeeds];  // the item a catch of it is (IngredientsEntity.ItemsTID): counts the cargo
@@ -208,7 +286,7 @@ struct Recipe {                   // an unlocked recipe and what it needs (DataM
 constexpr int kNames = 1024;
 struct NameCache {                // item id -> display name, resolved once from DataManager.TextDataDic
     int32_t id[kNames];
-    char name[kNames][48];
+    char name[kNames][96];
     int n, next;                  // next: the slot reused once full (round robin, oldest first)
 };
 
@@ -441,7 +519,14 @@ void CacheName(Instance& in, int32_t id, const char* name) {
     if (in.names.n < kNames) slot = in.names.n++;
     else { slot = in.names.next; in.names.next = (in.names.next + 1) % kNames; }
     in.names.id[slot] = id;
-    int i = 0; for (; name[i] && i < 47; ++i) in.names.name[slot][i] = name[i];
+    int i = 0; for (; name[i] && i < 95; ++i) in.names.name[slot][i] = name[i];
+    while (i > 0 && (static_cast<unsigned char>(in.names.name[slot][i - 1]) & 0xC0) == 0x80) --i;
+    if (i > 0 && (static_cast<unsigned char>(in.names.name[slot][i - 1]) & 0x80)) {
+        const unsigned char c = static_cast<unsigned char>(in.names.name[slot][i - 1]);
+        const int need = (c & 0xF8) == 0xF0 ? 4 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xE0) == 0xC0 ? 2 : 1;
+        int have = 1; while (i - have > 0 && (static_cast<unsigned char>(in.names.name[slot][i - have]) & 0xC0) == 0x80) ++have;
+        if (have < need) i -= have;
+    }
     in.names.name[slot][i] = 0;
 }
 
@@ -465,8 +550,8 @@ void AdvanceSearch(Instance& in, const Guest& g, int budget) {
         bool same = true;
         for (int i = 0; i < s.keylen && same; ++i) same = w[i] == static_cast<uint8_t>(s.key[i]);
         if (!same) continue;
-        char name[48];
-        if (g.str(g.ptr(val + 0x18), name, sizeof name) && name[0]) CacheName(in, s.id, name);   // english
+        char name[96];
+        if (g.localized_text(val, 0x18, name, sizeof name) && name[0]) CacheName(in, s.id, name);
         else CacheName(in, s.id, s.key);
         s.active = false;
         return;
@@ -1764,6 +1849,11 @@ constexpr uint64_t kMissionHudTypeInfo = 0x9DB2820;
 constexpr int kMTasks = 3, kMConds = 6;   // 0.37.8: up to 6 rows per mission
 struct MissionIcons {
     int32_t target[kMTasks][kMConds]; char icon[kMTasks][kMConds][64];
+    // 1.0.3: the tracker's words, read here as UTF-8. The host's manifest "string" points
+    // decode an Il2CppString as ASCII and turn every non-ASCII character into '?', so the
+    // Chinese titles and task rows showed as question marks; publishing the text from the
+    // module (which runs after the points) keeps the game's own Chinese words.
+    char title[kMTasks][192]; char cond[kMTasks][kMConds][192]; char cnt[kMTasks][kMConds][192];
     // the character who gave the mission: MissionHUDSlot.<Data> @0x88 -> MissionData.<NpcData> @0x40
     // (NPCNormal: key @0x18 "Cobra", name id @0x28 "NPC_Name_Cobra", talk id @0x38, mission icon
     // @0x48 "Mission_Cobra" -- the sprite the game's tracker shows; read by content, see below),
@@ -1806,6 +1896,15 @@ bool MissionSymbol(const Guest& g, uint64_t slot, char* out, int cap) {
         if (try_sprite(g.ptr(img + static_cast<uint64_t>(o)), true)) { g_sym_img = o; return true; }
     return false;
 }
+// The TMP m_text string object behind a UIDataText (same chain as UiText below).
+uint64_t UiTextString(const Guest& g, uint64_t uidatatext) {
+    uint64_t list = uidatatext ? g.ptr(uidatatext + 0x48) : 0;
+    uint64_t items = list ? g.ptr(list + 0x10) : 0;
+    uint64_t el = items ? g.ptr(items + 0x20) : 0;
+    uint64_t ez = el ? g.ptr(el + 0x18) : 0;
+    uint64_t tmp = ez ? g.ptr(ez + 0x30) : 0;
+    return tmp ? g.ptr(tmp + 0xD8) : 0;
+}
 void ScanMissionIcons(Instance& in, const Guest& g) {
     MissionIcons m{};
     uint64_t cls = g.ptr(in.main_base + kMissionHudTypeInfo);
@@ -1822,6 +1921,10 @@ void ScanMissionIcons(Instance& in, const Guest& g) {
         m.type[i] = md ? g.s32(md + 0x38) : -1;
         m.main[i] = md && g.s32(md + 0x38) == 0;   // round 21: MissionType Main = 0, Side = 1, ...
         if (md) MissionSymbol(g, slot, m.sym[i], sizeof m.sym[i]);
+        if (slot) {
+            const uint64_t title = UiTextString(g, g.ptr(slot + 0x50));
+            if (!title || !g.str_utf8(title, m.title[i], sizeof m.title[i])) m.title[i][0] = 0;
+        }
         if (npc) {
             Buf b; char c[48];
             for (uint64_t off = 0x10; off < 0x90; off += 8) {   // text fields, for the MISSIONS diag line
@@ -1843,6 +1946,12 @@ void ScanMissionIcons(Instance& in, const Guest& g) {
         int32_t n = list ? g.s32(list + 0x18) : 0;
         for (int j = 0; j < kMConds && j < n && items; ++j) {
             uint64_t row = g.ptr(items + 0x20 + static_cast<uint64_t>(j) * 8);
+            if (row) {
+                const uint64_t ctext = UiTextString(g, g.ptr(row + 0x38));
+                const uint64_t ntext = UiTextString(g, g.ptr(row + 0x40));
+                if (!ctext || !g.str_utf8(ctext, m.cond[i][j], sizeof m.cond[i][j])) m.cond[i][j][0] = 0;
+                if (!ntext || !g.str_utf8(ntext, m.cnt[i][j], sizeof m.cnt[i][j])) m.cnt[i][j][0] = 0;
+            }
             uint64_t cd = row ? g.ptr(row + 0x90) : 0;
             if (!cd) continue;
             int32_t t = g.s32(cd + 0x20);
@@ -1914,6 +2023,14 @@ void PublishMissionIcons(const EdenDsmodHostApi* h) {
             }
             k.clear(); k.add("m.hasic").num(i).add("_").num(j); h->publish_i64(h->userdata, k.s, g_ic_has[i][j] ? 1 : 0);
         }
+    for (int i = 0; i < kMTasks; ++i) {
+        Buf k;
+        k.add("t").num(i); h->publish_text(h->userdata, k.s, g_mi.title[i]);
+        for (int j = 0; j < kMConds; ++j) {
+            k.clear(); k.add("c").num(i).addc('_').num(j); h->publish_text(h->userdata, k.s, g_mi.cond[i][j]);
+            k.clear(); k.add("n").num(i).addc('_').num(j); h->publish_text(h->userdata, k.s, g_mi.cnt[i][j]);
+        }
+    }
 }
 
 // The item table and the exported file names can differ in letter case ("BlueTang_Thumbnail" vs
@@ -5649,7 +5766,7 @@ void TextLookupStep(Instance& in, const Guest& g) {
             bool same = true;
             for (int i = 0; i < kl && same; ++i) same = w[i] == static_cast<uint8_t>(t.key[i]);
             if (!same) continue;
-            if (!g.str(g.ptr(val + 0x18), t.text, sizeof t.text) || !t.text[0]) { t.state = 3; }
+            if (!g.localized_text(val, 0x18, t.text, sizeof t.text) || !t.text[0]) { t.state = 3; }
             else t.state = 2;
             --L.pending;
         }

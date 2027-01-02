@@ -28,6 +28,23 @@ static uint64_t il2str(const char* s) {
     for (size_t i = 0; i < strlen(s); ++i) put<uint16_t>(o + 0x14 + 2 * i, (uint16_t)s[i]);
     return o;
 }
+// UTF-8 -> Il2CppString (UTF-16), so the mission text can carry Chinese.
+static uint64_t il2utf8(const char* s) {
+    std::u16string w;
+    for (const unsigned char* p = reinterpret_cast<const unsigned char*>(s); *p;) {
+        uint32_t c;
+        if (*p < 0x80) c = *p++;
+        else if ((*p & 0xE0) == 0xC0) { c = ((*p & 0x1F) << 6) | (p[1] & 0x3F); p += 2; }
+        else if ((*p & 0xF0) == 0xE0) { c = ((*p & 0x0F) << 12) | ((p[1] & 0x3F) << 6) | (p[2] & 0x3F); p += 3; }
+        else { c = ((*p & 7) << 18) | ((p[1] & 0x3F) << 12) | ((p[2] & 0x3F) << 6) | (p[3] & 0x3F); p += 4; }
+        if (c < 0x10000) w.push_back(static_cast<char16_t>(c));
+        else { c -= 0x10000; w.push_back(static_cast<char16_t>(0xD800 + (c >> 10))); w.push_back(static_cast<char16_t>(0xDC00 + (c & 0x3FF))); }
+    }
+    uint64_t o = object(klass("String"), 0x14 + 2 * w.size() + 2);
+    put<int32_t>(o + 0x10, (int32_t)w.size());
+    for (size_t i = 0; i < w.size(); ++i) put<uint16_t>(o + 0x14 + 2 * i, (uint16_t)w[i]);
+    return o;
+}
 static void obscured(uint64_t a, int32_t v, int32_t key) { put<int32_t>(a, key); put<int32_t>(a + 4, v ^ key); put<uint8_t>(a + 8, 1); }
 
 
@@ -831,6 +848,17 @@ int main(int argc, char** argv) {
             put<uint64_t>(slot + 0x58, lst); put<uint64_t>(lst + 0x10, arr); put<int32_t>(lst + 0x18, 1);
             uint64_t row = object(klass("MissionHUDConditionRow"), 0xA0), cd = object(klass("MissionConditionData"), 0x40);
             put<uint64_t>(arr + 0x20, row); put<uint64_t>(row + 0x90, cd); put<int32_t>(cd + 0x20, 1010001);
+            // the tracker's words: UIDataText -> TMP m_text; Chinese must come out as UTF-8, not '?'
+            auto uidatatext = [&](const char* text) {
+                uint64_t ud = object(klass("UIDataText"), 0x60), l = object(klass("List`1"), 0x20), a = object(klass("Element[]"), 0x28);
+                uint64_t e = object(klass("Element"), 0x40), z = object(klass("EzText"), 0x40), t = object(klass("TextMeshProUGUI"), 0xE0);
+                put<uint64_t>(ud + 0x48, l); put<uint64_t>(l + 0x10, a); put<uint64_t>(a + 0x20, e);
+                put<uint64_t>(e + 0x18, z); put<uint64_t>(z + 0x30, t); put<uint64_t>(t + 0xD8, il2utf8(text));
+                return ud;
+            };
+            put<uint64_t>(slot + 0x50, uidatatext("寻找失落的宝藏"));
+            put<uint64_t>(row + 0x38, uidatatext("收集100个金币"));
+            put<uint64_t>(row + 0x40, uidatatext("0/100"));
             // the mission's character: slot.<Data> @0x88 -> MissionData.<NpcData> @0x40 -> key @0x10
             uint64_t md = object(klass("MissionData"), 0x140), npc = object(klass("NPCNormal"), 0x98);
             put<int32_t>(md + 0x38, 1);   // MissionType.Side: not a main mission
@@ -840,7 +868,8 @@ int main(int argc, char** argv) {
             for (int i = 0; i < 40; ++i) { out.clear(); m->sample(inst, &h); }   // every frame must carry the sushi lists
             bool okm = out["m.ic0_0"] == "module:icon/icon_x" && out["m.tgt0_0"] == "1010001" && out.count("m.ic0_1") == 0 &&
                        out["m.npckey0"] == "cobra" && out["m.pic0"] == "module:icon/Mission_Duff" && out["m.haspic0"] == "1" &&
-                       out["m.haspic1"] == "0";
+                       out["m.haspic1"] == "0" && out["t0"] == "寻找失落的宝藏" &&
+                       out["c0_0"] == "收集100个金币" && out["n0_0"] == "0/100";
             {   // pin the mission to DIVE, then unpin it
                 auto getx2 = (EdenDsmodGetExtensionsFn)dlsym(so, "eden_dsmod_get_extensions");
                 const EdenDsmodModuleExtensions* x2 = getx2 ? getx2(EDEN_DSMOD_EXT_VERSION, EDEN_DSMOD_EXT_HASH) : nullptr;
